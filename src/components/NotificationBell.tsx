@@ -13,8 +13,11 @@ export default function NotificationBell({ currentUser }: { currentUser: Employe
   useEffect(() => {
     fetchNotifications(currentUser.id).then(setItems).catch(console.error);
 
+    // Генерируем уникальное имя канала, чтобы избежать конфликта при двойном рендере
+    const uniqueChannelId = `notif:${currentUser.id}:${Math.random().toString(36).substring(2, 9)}`;
+
     const channel = supabase
-      .channel(`notif:${currentUser.id}`)
+      .channel(uniqueChannelId)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `employee_id=eq.${currentUser.id}` },
