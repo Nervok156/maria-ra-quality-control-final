@@ -1,7 +1,7 @@
 import React from 'react';
 import { Sun, MapPin, User, LogOut } from 'lucide-react';
 import { Employee } from '../types';
-import NotificationBell from './NotificationBell'; // <--- 1. Добавили импорт колокольчика
+import NotificationBell from './NotificationBell';
 
 interface HeaderProps {
   currentUser: Employee;
@@ -43,7 +43,7 @@ export default function Header({ currentUser, onLogout }: HeaderProps) {
             <div className="h-8 w-px bg-gray-100 dark:bg-slate-800"></div>
 
             <div className="flex items-center space-x-3">
-              {/* 2. Вставили колокольчик для ПК-версии */}
+              {/* Колокольчик для ПК */}
               <NotificationBell currentUser={currentUser} />
 
               <div className="flex items-center space-x-2 bg-gray-50 dark:bg-slate-800/30 px-3 py-1.5 rounded-xl border border-gray-100 dark:border-slate-800/80">
@@ -68,13 +68,11 @@ export default function Header({ currentUser, onLogout }: HeaderProps) {
             </div>
           </div>
 
-          <div className="flex items-center space-x-3">
-            {/* 3. Вставили колокольчик для мобильной версии */}
-            <NotificationBell currentUser={currentUser} />
-
+          {/* Мобильная версия */}
+          <div className="flex items-center space-x-3 md:hidden">
             <button
               onClick={onLogout}
-              className="md:hidden p-2.5 rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/20 dark:text-rose-400 border border-rose-100 dark:border-rose-900/30 transition-all duration-150 cursor-pointer flex items-center justify-center shadow-xs"
+              className="p-2.5 rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-950/20 dark:text-rose-400 border border-rose-100 dark:border-rose-900/30 transition-all duration-150 cursor-pointer flex items-center justify-center shadow-xs"
             >
               <LogOut className="w-4 h-4" />
             </button>
