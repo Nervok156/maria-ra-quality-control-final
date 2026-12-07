@@ -43,16 +43,27 @@ const [showUtilizationModal, setShowUtilizationModal] = useState(false);
       const activeProducts = await getActiveProducts();
       
       setProducts(activeProducts);
-    } catch (error) {
+            // Запускаем проверку сроков и отправку уведомлений
+      if (currentUser) {
+        import('./api/notificationsAPI').then(({ checkExpiringProducts }) => {
+          checkExpiringProducts(currentUser.id);
+        });
+      }
+    } 
+    
+    catch (error) {
       setError('Не удалось загрузить данные. Проверьте подключение к интернету и перезагрузите страницу.');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    loadData();
-  }, []);
+    useEffect(() => {
+    // Если пользователь авторизован — загружаем данные и проверяем сроки
+    if (currentUser) {
+      loadData();
+    }
+  }, [currentUser]); 
 
   const handleDbUpdate = async () => {
     await loadData();
