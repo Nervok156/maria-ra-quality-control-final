@@ -11,11 +11,20 @@ export default function NotificationBell({ currentUser }: { currentUser: Employe
   const unreadCount = items.filter(i => i.status !== 'read').length;
 
   useEffect(() => {
-    fetchNotifications(currentUser.id).then(setItems).catch(console.error);
+    // Функция загрузки уведомлений
+    const loadNotifs = () => {
+      fetchNotifications(currentUser.id).then(setItems).catch(console.error);
+    };
+
+    // Загружаем сразу при входе
+    loadNotifs();
+
+    // ⏱️ АВТООБНОВЛЕНИЕ: каждые 5 секунд проверяем, не изменились ли уведомления в базе
+    const interval = setInterval(loadNotifs, 5000);
 
     const uniqueChannelId = `notif:${currentUser.id}:${Math.random().toString(36).substring(2, 9)}`;
 
-    // ТЕПЕРЬ СЛУШАЕМ ВСЕ СОБЫТИЯ (INSERT, UPDATE, DELETE)
+    // Слушаем Realtime (для мгновенного появления новых)
     const channel = supabase
       .channel(uniqueChannelId)
       .on(
@@ -26,23 +35,24 @@ export default function NotificationBell({ currentUser }: { currentUser: Employe
             const newNotif = payload.new as AppNotification;
             if (newNotif.channel === 'in_app') setItems(prev => [newNotif, ...prev]);
           } else if (payload.eventType === 'UPDATE') {
-            // Если статус изменился в базе (например, автоочистка), обновляем и в интерфейсе
             const updatedNotif = payload.new as AppNotification;
             setItems(prev => prev.map(i => i.id === updatedNotif.id ? { ...i, status: updatedNotif.status } : i));
-          } else if (payload.eventType === 'DELETE') {
-            setItems(prev => prev.filter(i => i.id !== payload.old.id));
           }
         }
       )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
+    return () => { 
+      clearInterval(interval); // Очищаем таймер при выходе
+      supabase.removeChannel(channel); 
+    };
   }, [currentUser.id]);
 
   const handleMarkAllRead = async () => {
-    await markAllAsRead(currentUser.id);
-    // Сразу обновляем локальный стейт, чтобы бейджик исчез мгновенно
+    // Мгновенно убираем красный бейджик в интерфейсе
     setItems(prev => prev.map(i => ({ ...i, status: 'read' })));
+    // Отправляем запрос в базу
+    await markAllAsRead(currentUser.id);
   };
 
   return (
