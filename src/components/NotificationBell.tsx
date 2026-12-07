@@ -13,23 +13,37 @@ export default function NotificationBell({ currentUser }: { currentUser: Employe
   useEffect(() => {
     fetchNotifications(currentUser.id).then(setItems).catch(console.error);
 
-    // Генерируем уникальное имя канала, чтобы избежать конфликта при двойном рендере
     const uniqueChannelId = `notif:${currentUser.id}:${Math.random().toString(36).substring(2, 9)}`;
 
+    // ТЕПЕРЬ СЛУШАЕМ ВСЕ СОБЫТИЯ (INSERT, UPDATE, DELETE)
     const channel = supabase
       .channel(uniqueChannelId)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `employee_id=eq.${currentUser.id}` },
+        { event: '*', schema: 'public', table: 'notifications', filter: `employee_id=eq.${currentUser.id}` },
         (payload) => {
-          const newNotif = payload.new as AppNotification;
-          if (newNotif.channel === 'in_app') setItems(prev => [newNotif, ...prev]);
+          if (payload.eventType === 'INSERT') {
+            const newNotif = payload.new as AppNotification;
+            if (newNotif.channel === 'in_app') setItems(prev => [newNotif, ...prev]);
+          } else if (payload.eventType === 'UPDATE') {
+            // Если статус изменился в базе (например, автоочистка), обновляем и в интерфейсе
+            const updatedNotif = payload.new as AppNotification;
+            setItems(prev => prev.map(i => i.id === updatedNotif.id ? { ...i, status: updatedNotif.status } : i));
+          } else if (payload.eventType === 'DELETE') {
+            setItems(prev => prev.filter(i => i.id !== payload.old.id));
+          }
         }
       )
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
   }, [currentUser.id]);
+
+  const handleMarkAllRead = async () => {
+    await markAllAsRead(currentUser.id);
+    // Сразу обновляем локальный стейт, чтобы бейджик исчез мгновенно
+    setItems(prev => prev.map(i => ({ ...i, status: 'read' })));
+  };
 
   return (
     <div className="relative">
@@ -46,7 +60,7 @@ export default function NotificationBell({ currentUser }: { currentUser: Employe
         <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl shadow-lg z-50">
           <div className="flex justify-between items-center p-3 border-b border-gray-100 dark:border-slate-800 bg-gray-50 dark:bg-slate-800/50 rounded-t-xl">
             <span className="text-xs font-black uppercase text-gray-700 dark:text-slate-200">Уведомления</span>
-            <button onClick={() => markAllAsRead(currentUser.id).then(() => setItems(prev => prev.map(i => ({ ...i, status: 'read' }))))} className="text-[10px] text-green-600 font-bold hover:underline cursor-pointer">
+            <button onClick={handleMarkAllRead} className="text-[10px] text-green-600 font-bold hover:underline cursor-pointer">
               Прочитать все
             </button>
           </div>
