@@ -1,6 +1,5 @@
 import { supabase } from './supabaseClient';
 
-// Вспомогательная функция для конвертации ключа
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
@@ -12,24 +11,20 @@ function urlBase64ToUint8Array(base64String: string) {
   return outputArray;
 }
 
-// Главная функция подписки
 export async function subscribeToPush(employeeId: string) {
   try {
-    // 1. Проверяем поддержку браузером
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
       throw new Error('Ваш браузер не поддерживает Push-уведомления');
     }
 
-    // 2. Запрашиваем разрешение у пользователя
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') {
       throw new Error('Вы отклонили запрос на уведомления');
     }
 
-    // 3. Регистрируем Service Worker (тот файл, что мы создали в public)
-    const registration = await navigator.serviceWorker.register('/sw.js');
-    
-    // 4. Подписываемся на пуши с помощью публичного ключа
+    await navigator.serviceWorker.register('/sw.js');
+    const registration = await navigator.serviceWorker.ready;
+
     const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
     if (!vapidPublicKey) throw new Error('Не найден VAPID ключ');
 
@@ -38,7 +33,6 @@ export async function subscribeToPush(employeeId: string) {
       applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
     });
 
-    // 5. Сохраняем подписку в базу Supabase
     const subJson = subscription.toJSON();
     await supabase.from('push_subscriptions').upsert({
       employee_id: employeeId,
