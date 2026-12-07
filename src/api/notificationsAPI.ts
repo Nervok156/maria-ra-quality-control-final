@@ -59,6 +59,7 @@ export async function createNotification(input: {
 }
 
 // АВТОМАТИЧЕСКАЯ ПРОВЕРКА СРОКОВ (с автоочисткой решенных проблем)
+// АВТОМАТИЧЕСКАЯ ПРОВЕРКА СРОКОВ (пуленепробиваемая автоочистка)
 export async function checkExpiringProducts(currentUserId: string) {
   try {
     console.log("🔍 Начинаем проверку сроков годности...");
@@ -70,7 +71,7 @@ export async function checkExpiringProducts(currentUserId: string) {
     const todayStr = today.toISOString().split('T')[0];
     const laterStr = twoDaysLater.toISOString().split('T')[0];
 
-    // 1. Ищем партии с истекающим сроком (проблемные)
+    // 1. Ищем партии с истекающим сроком (только те, что еще лежат на полках)
     const { data: batches, error } = await supabase
       .from('batches')
       .select('*, products(name)')
@@ -80,10 +81,10 @@ export async function checkExpiringProducts(currentUserId: string) {
 
     if (error) throw error;
     
-    // Создаем список ID проблемных партий
-    const activeBatchIds = new Set((batches || []).map(b => b.id));
+    // Создаем список "хвостов" ID партий, которые сейчас проблемные (например, '5757')
+    const activeBatchSuffixes = new Set((batches || []).map(b => b.id.slice(-4)));
 
-    // 2. Получаем текущие непрочитанные уведомления пользователя
+    // 2. Получаем текущие непрочитанные уведомления
     const { data: unreadNotifs } = await supabase
       .from('notifications')
       .select('*')
@@ -91,13 +92,16 @@ export async function checkExpiringProducts(currentUserId: string) {
       .eq('status', 'sent')
       .in('event_type', ['expired', 'expiring_soon']);
 
-    // 3. АВТООЧИСТКА: Если уведомление есть, а товара в проблемных больше нет — значит его списали
+    // 3. АВТООЧИСТКА
     if (unreadNotifs && unreadNotifs.length > 0) {
       for (const notif of unreadNotifs) {
-        const batchId = notif.payload?.batchId;
-        // Если партии больше нет в списке просроченных, значит её списали
-        if (batchId && !activeBatchIds.has(batchId)) {
-          console.log(`✅ Товар из уведомления списан. Убираем бейджик для партии ${batchId.slice(-4)}`);
+        // Ищем в тексте уведомления 4 цифры партии (например, "Партия 5757 просрочена...")
+        const match = notif.body.match(/Партия (\w+)/);
+        const batchSuffix = match ? match[1] : null;
+        
+        // Если партии из уведомления больше нет в списке активных — значит, её списали
+        if (batchSuffix && !activeBatchSuffixes.has(batchSuffix)) {
+          console.log(`✅ Товар списан. Убираем уведомление для партии ${batchSuffix}`);
           await supabase
             .from('notifications')
             .update({ status: 'read', read_at: new Date().toISOString() })
@@ -111,8 +115,6 @@ export async function checkExpiringProducts(currentUserId: string) {
       return;
     }
 
-    console.log(`⚠️ Найдено ${batches.length} проблемных партий.`);
-
     // 4. Получаем email текущего пользователя
     const { data: employee } = await supabase
       .from('employees')
@@ -122,7 +124,7 @@ export async function checkExpiringProducts(currentUserId: string) {
 
     if (!employee) return;
 
-    // 5. Для каждой партии создаем уведомления (если их еще нет)
+    // 5. Создаем уведомления только для реально существующих проблем
     for (const batch of batches) {
       const productName = batch.products?.name || 'Неизвестный товар';
       const isExpired = batch.expiration_date < todayStr;
@@ -131,46 +133,26 @@ export async function checkExpiringProducts(currentUserId: string) {
         ? `Партия ${batch.id.slice(-4)} просрочена ${batch.expiration_date}. Требуется списание.`
         : `Партия ${batch.id.slice(-4)} истекает ${batch.expiration_date}. Остаток: ${batch.quantity} шт.`;
 
-      // Проверяем, не создавали ли мы уже уведомление по этой партии сегодня
+      // Проверяем, не создавали ли мы уже уведомление по этой партии
       const { data: existing } = await supabase
         .from('notifications')
         .select('id')
         .eq('employee_id', employee.id)
-        .eq('event_type', isExpired ? 'expired' : 'expiring_soon')
         .like('body', `%${batch.id.slice(-4)}%`)
-        .gte('created_at', todayStr);
+        .gte('created_at', todayStr); // Ищем созданные сегодня
 
       if (existing && existing.length > 0) continue; // Уже есть, пропускаем
 
-      // Создаем запись в базе с ПРИВЯЗКОЙ К ПАРТИИ (payload)
       await createNotification({
         employee_id: employee.id,
         event_type: isExpired ? 'expired' : 'expiring_soon',
         channel: 'in_app',
         title: title,
         body: body,
-        payload: { batchId: batch.id } // <--- ТЕПЕРЬ МЫ СОХРАНЯЕМ ID ПАРТИИ
       });
       console.log(`🔔 Создано уведомление: ${title}`);
-
-      // Пытаемся отправить письмо
-      if (employee.email) {
-        try {
-          await supabase.functions.invoke('send-email', {
-            body: {
-              to: employee.email,
-              subject: title,
-              html: `<h2>${title}</h2><p>${body}</p><p>Пожалуйста, примите меры.</p>`
-            }
-          });
-          console.log(`📧 Письмо отправлено на ${employee.email}`);
-        } catch (emailErr) {
-          console.error("❌ Не удалось отправить письмо:", emailErr);
-        }
-      }
     }
-    console.log("✅ Проверка сроков завершена.");
   } catch (err) {
-    console.error('Критическая ошибка при проверке сроков:', err);
+    console.error('Ошибка при проверке сроков:', err);
   }
 }

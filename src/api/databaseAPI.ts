@@ -273,7 +273,7 @@ export async function getWriteoffItems() {
 
 export async function createWriteoffItems(items: any[]) {
   const formattedItems = items.map(item => ({
-    id: item.id || `item_${Date.now()}`,
+    id: item.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     act_id: item.act_id,
     product_id: item.product_id,
     quantity: item.quantity,
@@ -281,6 +281,7 @@ export async function createWriteoffItems(items: any[]) {
     unit_price: item.unit_price
   }));
 
+  // 1. Сохраняем строки акта списания (как у тебя и было)
   const { data, error } = await supabase
     .from('writeoff_items')
     .insert(formattedItems)
@@ -289,6 +290,22 @@ export async function createWriteoffItems(items: any[]) {
   if (error) {
     throw error;
   }
+
+  // 2. НОВОЕ: Теперь мы физически убираем эти партии с полок
+  for (const item of items) {
+    // В твоей системе товар в интерфейсе — это партия из таблицы batches
+    const batchId = item.batch_id || item.product_id;
+
+    await supabase
+      .from('batches')
+      .update({ 
+        quantity: 0,             // Обнуляем остаток
+        is_written_off: true,    // Ставим флаг "Списано"
+        writeoff_reason: item.reason || 'Просрочка' // Записываем причину
+      })
+      .eq('id', batchId);
+  }
+
   return data || [];
 }
 
