@@ -58,7 +58,7 @@ export async function createNotification(input: {
   return data;
 }
 
-// АВТОМАТИЧЕСКАЯ ПРОВЕРКА СРОКОВ (с автоочисткой решенных проблем)
+// АВТОМАТИЧЕСКАЯ ПРОВЕРКА СРОКОВ (стабильная версия с автоочисткой)
 export async function checkExpiringProducts(currentUserId: string) {
   try {
     const today = new Date();
@@ -75,7 +75,7 @@ export async function checkExpiringProducts(currentUserId: string) {
       .eq('is_written_off', false)
       .lte('expiration_date', laterStr); 
 
-    const activeBatchIds = new Set((batches || []).map(b => b.id));
+    const activeBatchSuffixes = new Set((batches || []).map(b => b.id.slice(-4)));
 
     // 2. Ищем висящие непрочитанные уведомления
     const { data: unreadNotifs } = await supabase
@@ -85,13 +85,15 @@ export async function checkExpiringProducts(currentUserId: string) {
       .eq('status', 'sent')
       .in('event_type', ['expired', 'expiring_soon']);
 
-    // 3. Очистка
+    // 3. АВТООЧИСТКА (убираем бейджики для списанных товаров)
     if (unreadNotifs && unreadNotifs.length > 0) {
       for (const notif of unreadNotifs) {
-        // Берем ID партии из payload (если есть), иначе вытаскиваем из текста
-        const batchId = notif.payload?.batchId;
+        // Ищем 4 цифры партии в тексте уведомления
+        const match = notif.body.match(/Партия (\w+)/);
+        const batchSuffix = match ? match[1] : null;
         
-        if (batchId && !activeBatchIds.has(batchId)) {
+        // Если партии больше нет на полке — помечаем уведомление как прочитанное
+        if (batchSuffix && !activeBatchSuffixes.has(batchSuffix)) {
           await supabase
             .from('notifications')
             .update({ status: 'read', read_at: new Date().toISOString() })
@@ -105,20 +107,23 @@ export async function checkExpiringProducts(currentUserId: string) {
     const { data: employee } = await supabase.from('employees').select('id, email').eq('id', currentUserId).single();
     if (!employee) return;
 
-    // 4. Создание новых
+    // 4. Создание новых уведомлений (только если их еще нет)
     for (const batch of batches) {
       const isExpired = batch.expiration_date < todayStr;
       const title = isExpired ? `❌ ПРОСРОЧЕНО: ${batch.products?.name}` : `⏰ Истекает срок: ${batch.products?.name}`;
-      const body = `Партия ${batch.id.slice(-4)}...`; // (сокращенно)
+      const body = isExpired 
+        ? `Партия ${batch.id.slice(-4)} просрочена ${batch.expiration_date}. Требуется списание.`
+        : `Партия ${batch.id.slice(-4)} истекает ${batch.expiration_date}. Остаток: ${batch.quantity} шт.`;
 
+      // Ищем, есть ли уже уведомление по этой партии, созданное сегодня
       const { data: existing } = await supabase
         .from('notifications')
         .select('id')
         .eq('employee_id', employee.id)
-        .eq('payload->>batchId', batch.id) // ТОЧНЫЙ ПОИСК ПО ID ПАРТИИ
+        .like('body', `%${batch.id.slice(-4)}%`) // Надежный поиск по тексту
         .gte('created_at', todayStr);
 
-      if (existing && existing.length > 0) continue; 
+      if (existing && existing.length > 0) continue; // Уже есть, не дублируем!
 
       await createNotification({
         employee_id: employee.id,
@@ -126,7 +131,6 @@ export async function checkExpiringProducts(currentUserId: string) {
         channel: 'in_app',
         title: title,
         body: body,
-        payload: { batchId: batch.id } // ОБЯЗАТЕЛЬНО СОХРАНЯЕМ ID
       });
     }
   } catch (err) {
