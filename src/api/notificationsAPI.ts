@@ -36,7 +36,7 @@ export async function markAllAsRead(employeeId: string) {
     .from('notifications')
     .update({ status: 'read', read_at: new Date().toISOString() })
     .eq('employee_id', employeeId)
-    .eq('status', 'sent');
+    .neq('status', 'read'); // <--- ИЗМЕНЕНО ЗДЕСЬ
   if (error) throw error;
 }
 
@@ -49,9 +49,9 @@ export async function createNotification(input: {
   body: string;
   payload?: Record<string, unknown>;
 }) {
-  const { data, error } = await supabase
+   const { data, error } = await supabase
     .from('notifications')
-    .insert([{ ...input, status: 'pending' }])
+    .insert([{ ...input, status: 'sent' }]) // <--- ИЗМЕНЕНО ЗДЕСЬ
     .select()
     .single();
   if (error) throw error;
@@ -76,13 +76,13 @@ export async function checkExpiringProducts(currentUserId: string) {
       .lte('expiration_date', laterStr); 
 
     const activeBatchSuffixes = new Set((batches || []).map(b => b.id.slice(-4)));
-
+    
     // 2. Ищем висящие непрочитанные уведомления
     const { data: unreadNotifs } = await supabase
       .from('notifications')
       .select('*')
       .eq('employee_id', currentUserId)
-      .eq('status', 'sent')
+      .in('status', ['pending', 'sent']) // <--- ИЗМЕНЕНО ЗДЕСЬ
       .in('event_type', ['expired', 'expiring_soon']);
 
     // 3. АВТООЧИСТКА (убираем бейджики для списанных товаров)
