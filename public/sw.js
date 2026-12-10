@@ -1,20 +1,21 @@
-// public/sw.js
 self.addEventListener('push', function(event) {
-  // Если пришел пуш, парсим данные
-  const data = event.data ? event.data.json() : {};
-  
+  let data = {};
+  try {
+    if (event.data) data = event.data.json();
+  } catch (e) {
+    console.error('Ошибка парсинга push:', e);
+  }
+
   const title = data.title || 'Мария-Ра';
   const options = {
-    body: data.body || 'Новое уведомление в системе',
-    // Здесь можно указать путь к иконке (например, логотипу твоего сайта)
-    icon: '/vite.svg', 
+    body: data.body || 'Новое уведомление',
+    icon: '/vite.svg',
     badge: '/vite.svg'
   };
 
-  // Показываем системное окно
+  // ОБЯЗАТЕЛЬНО: ждем, пока уведомление покажется
   event.waitUntil(self.registration.showNotification(title, options));
 });
-
 // Обработка клика по уведомлению (чтобы открывался сайт)
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();

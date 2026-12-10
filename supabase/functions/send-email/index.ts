@@ -1,57 +1,41 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import webpush from 'https://esm.sh/web-push@3.6.7'
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
 
-// Подключаемся к базе (используем сервисный ключ, чтобы читать подписки всех юзеров)
-const supabase = createClient(
-  Deno.env.get('SUPABASE_URL')!,
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-)
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders })
+  }
 
-// Настраиваем Web Push
-webpush.setVapidDetails(
-  Deno.env.get('VAPID_SUBJECT')!,
-  Deno.env.get('VAPID_PUBLIC_KEY')!,
-  Deno.env.get('VAPID_PRIVATE_KEY')!
-)
-
-serve(async (req) => {
   try {
-    const { employee_id, title, body } = await req.json()
+    const { to, subject, html } = await req.json()
+    const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
 
-    // 1. Ищем все подписки этого пользователя
-    const { data: subscriptions } = await supabase
-      .from('push_subscriptions')
-      .select('*')
-      .eq('employee_id', employee_id)
-
-    if (!subscriptions || subscriptions.length === 0) {
-      return new Response("Нет подписок", { status: 200 })
-    }
-
-    // 2. Отправляем пуш на каждое устройство
-    const payload = JSON.stringify({ title, body })
-    const promises = subscriptions.map(async (sub) => {
-      try {
-        await webpush.sendNotification(
-          {
-            endpoint: sub.endpoint,
-            keys: { p256dh: sub.p256dh, auth: sub.auth }
-          },
-          payload
-        )
-      } catch (error: any) {
-        // Если подписка устарела (410 Gone), удаляем её из базы
-        if (error.statusCode === 410 || error.statusCode === 404) {
-          await supabase.from('push_subscriptions').delete().eq('id', sub.id)
-        }
-      }
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: 'onboarding@resend.dev',
+        to: [to],
+        subject: subject,
+        html: html,
+      }),
     })
 
-    await Promise.all(promises)
-    return new Response("Пуши отправлены", { status: 200 })
+    const data = await res.json()
 
+    return new Response(JSON.stringify(data), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200,
+    })
   } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), { status: 500 })
+    return new Response(JSON.stringify({ error: error.message }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 500,
+    })
   }
 })
